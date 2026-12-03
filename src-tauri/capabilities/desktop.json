@@ -1,0 +1,15 @@
+{
+  "identifier": "desktop-capability",
+  "platforms": [
+    "macOS",
+    "windows",
+    "linux"
+  ],
+  "windows": [
+    "main",
+    "pet"
+  ],
+  "permissions": [
+    "global-shortcut:default"
+  ]
+}

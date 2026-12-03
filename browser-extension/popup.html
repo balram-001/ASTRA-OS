@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Astra OS Multi-Tab Bridge</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h2>ASTRA OS</h2>
+            <span class="badge">MULTI-TAB BRIDGE</span>
+        </div>
+        
+        <div class="status-box" id="statusBox">
+            <span class="dot" id="statusDot"></span>
+            <span id="statusText">Connected Tabs: 0</span>
+        </div>
+        <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+        <div class="tab-selection-area">
+            <p class="section-label">Select tabs from all windows in this Chrome profile (1-5 max):</p>
+            <div id="tabList" class="tab-list">
+                <!-- Checkboxes will be dynamically injected here -->
+            </div>
+        </div>
+
+        <button id="saveWhitelistBtn" class="btn primary">Save Whitelist</button>
+        <button id="sendBtn" class="btn secondary" disabled>Send Connected Tabs to Astra</button>
+    </div>
+    <script src="popup.js"></script>
+</body>
+</html>

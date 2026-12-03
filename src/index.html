@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Astra OS</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Segoe UI", Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+    button, input { font: inherit; }
+    #open-toggle { position: absolute; opacity: 0; pointer-events: none; }
+    #pet { position: fixed; right: 16px; bottom: 16px; width: 70px; height: 70px; padding: 0; display: grid; place-items: center; cursor: pointer; border: 1px solid #42685e; border-radius: 20px; background: #17332d; box-shadow: 0 10px 24px rgba(0,0,0,.32); transition: transform .16s ease, background .16s ease; }
+    #pet:hover { transform: translateY(-2px); background: #1d4138; }
+    #pet-drag { position: absolute; top: 7px; color: #96f8d0; font-size: 12px; letter-spacing: -2px; cursor: grab; }
+    #pet-quit { position:absolute; right:-6px; top:-6px; z-index:3; width:21px; height:21px; display:grid; place-items:center; border:1px solid #67363e; border-radius:50%; background:#42242a; color:#ffd5d8; font-size:16px; line-height:1; cursor:pointer; box-shadow:0 3px 10px rgba(0,0,0,.35); }
+    #pet-quit:hover { background:#a94c59; color:#fff; }
+    .bot { position: relative; width: 38px; height: 28px; margin-top: 8px; border: 3px solid #52f6bf; border-radius: 10px; }
+    .bot::before { content: ''; position: absolute; width: 3px; height: 9px; top: -11px; left: 15px; background: #52f6bf; border-radius: 3px; }
+    .bot::after { content: '•  •'; position: absolute; top: -3px; left: 7px; color: #52f6bf; font-size: 18px; letter-spacing: 3px; }
+    .signal { position: absolute; right: 8px; top: 8px; width: 9px; height: 9px; border: 2px solid #17332d; border-radius: 50%; background: #74d6ae; }
+    #panel { display: none; position: fixed; inset: 8px; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid #2a3340; border-radius: 18px; background: #151a23; box-shadow: 0 18px 44px rgba(0,0,0,.44); color: #edf1f5; }
+    #open-toggle:checked ~ #pet { display: none; }
+    #open-toggle:checked ~ #panel { display: flex; flex-direction: column; }
+    .topbar { min-width: 0; min-height: 66px; display: flex; align-items: center; gap: 11px; padding: 13px 16px; border-bottom: 1px solid #29313b; cursor: grab; }
+    .brand-orb { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; background: #43bd91; color: #08251d; font-weight: 900; box-shadow: none; }
+    .brand { flex: 1; }
+    .brand h1 { margin: 0; font-size: 15px; letter-spacing: .02em; }
+    .brand p { margin: 2px 0 0; color: #96a4ad; font-size: 10px; font-weight: 600; letter-spacing: .03em; }
+    .icon-button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 10px; background: rgba(255,255,255,.07); color: #b9c6cc; cursor: pointer; font-size: 22px; line-height: 1; }
+    .icon-button:hover { background: rgba(255,255,255,.14); color: #fff; }
+    .connect { display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 34px); margin: 13px 17px 0; padding: 11px 12px; border: 1px solid #3c8470; border-radius: 10px; background: #1b352f; color: #d7f5e9; cursor: pointer; font-size: 12px; font-weight: 700; }
+    .connect:hover { background: #23453c; }
+    .connect-status { margin: 7px 17px 0; color: #91a2aa; font-size: 10px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tab-link { display:none; width:max-content; max-width:calc(100% - 34px); margin:7px auto 0; padding:5px 9px; border:1px solid #2f7765; border-radius:999px; background:#143229; color:#a5f1d2; font-size:10px; font-weight:700; }.tab-link.visible { display:block; }
+    .picker { display: none; position: absolute; z-index: 10; inset: 72px 12px 12px; padding: 16px; border: 1px solid rgba(94,246,190,.42); border-radius: 18px; background: #121925; box-shadow: 0 16px 44px rgba(0,0,0,.5); }
+    .picker.open { display: flex; flex-direction: column; }
+    .picker h3 { margin: 0; font-size: 16px; }.picker p { margin: 6px 0 13px; color: #9baab1; font-size: 11px; }
+    .screen-list { flex: 1; overflow-y: auto; display: grid; gap: 8px; padding-right: 3px; }
+    .screen-option { display: flex; align-items: center; gap: 10px; padding: 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 11px; background: rgba(255,255,255,.04); cursor: pointer; }.screen-option:hover { border-color: #57efbb; }.screen-option input { accent-color: #54efba; }.screen-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .picker-actions { display: flex; gap: 8px; margin-top: 14px; }.picker-actions button { flex: 1; padding: 10px 6px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 800; font-size: 11px; }.cancel { background: #26303c; color: #dce7e9; }.remove { background: #4a2930; color: #ffb7bd; }.confirm { background: #55efb9; color: #06231b; }
+    .workspace { min-width: 0; flex: 1; overflow-y: auto; padding: 14px 17px 0; }
+    .chat-log { display: grid; gap: 9px; margin: 4px 0 12px; }
+    .message { max-width: 92%; padding: 10px 11px; border-radius: 11px; font-size: 12px; line-height: 1.45; }
+    .message.user { justify-self: end; background: #275c4e; color: #f1fffa; border-bottom-right-radius: 3px; }
+    .message.astra { background: #202733; color: #dce5e7; border: 1px solid #303b49; border-bottom-left-radius: 3px; }
+    .message small { display: block; margin-top: 4px; color: #98a8ae; font-size: 10px; }
+    .apply-action { margin-top: 8px; padding: 7px 10px; border: 0; border-radius: 8px; background: #55c99f; color: #08251c; cursor: pointer; font-size: 11px; font-weight: 800; }
+    .chat-log:empty::before { content:'Ask Astra to work with the screens you connected.'; display:block; padding:22px 5px; color:#87949d; font-size:12px; }
+    .preview { margin-top:8px; border-top:1px solid #354250; padding-top:8px; }.preview summary { cursor:pointer; color:#83e8c3; font-size:11px; font-weight:700; }.preview pre { max-height:130px; overflow:auto; margin:8px 0 0; padding:8px; border-radius:7px; background:#111720; color:#c7d4d9; font:10px/1.4 ui-monospace,Consolas,monospace; white-space:pre-wrap; }.stop { display:none; width:30px; height:30px; border:0; border-radius:9px; background:#a74c59; color:#fff; cursor:pointer; font-weight:900; }.stop.visible { display:block; }
+    .composer { margin-top: auto; padding: 13px 16px 16px; border-top: 1px solid #29313b; background: #131820; }
+    .composer-box { padding: 12px; border: 1px solid #3a4652; border-radius: 13px; background: #1c222d; transition: border .2s ease; }
+    .composer-box:focus-within { border-color: #52a98c; }
+    .composer input { width: 100%; border: 0; outline: 0; background: transparent; color: #f6fbfb; font-size: 13px; }
+    .composer input::placeholder { color: #7f8b94; }
+    .composer-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 11px; }
+    .command-chip { color: #a3b0b7; font-size: 10px; }
+    .command-chip b { color: #74f5c1; }
+    .send { width: 30px; height: 30px; border: 0; border-radius: 9px; background: #55c99f; color: #08251c; cursor: pointer; font-size: 15px; font-weight: 900; }
+  </style>
+</head>
+<body>
+  <input id="open-toggle" type="checkbox" aria-hidden="true">
+  <button id="pet" type="button" onpointerdown="window.dockFromPet(event)" onclick="window.dockFromPet(event)" aria-label="Open Astra assistant">
+    <span id="pet-drag" data-tauri-drag-region title="Drag Astra">⠿</span>
+    <span id="pet-quit" role="button" tabindex="0" title="Quit Astra completely" aria-label="Quit Astra completely" onpointerdown="window.quitAstra(event)" onclick="window.quitAstra(event)">×</span>
+    <span class="bot" aria-hidden="true"></span><span class="signal"></span>
+  </button>
+
+  <aside id="panel" aria-label="Astra AI assistant">
+    <header class="topbar" data-tauri-drag-region title="Drag Astra panel">
+      <div class="brand-orb">✦</div>
+      <div class="brand"><h1>ASTRA OS</h1><p>ZERO-TRUST ASSISTANT</p></div>
+      <button type="button" onclick="window.openFullWorkspace()" class="icon-button" aria-label="Open full Astra workspace" title="Open full workspace">↗</button>
+      <button type="button" onpointerdown="window.closeAstra(event)" class="icon-button" aria-label="Minimize Astra">×</button>
+    </header>
+    <button id="connect-screen" class="connect" type="button" onclick="window.connectScreen(event)" onpointerdown="window.connectScreen(event)">◉&nbsp; Connect other screens</button>
+    <div id="connect-status" class="connect-status">Astra can only use screens you select.</div>
+    <div id="browser-link" class="tab-link" aria-live="polite"></div>
+    <section id="screen-picker" class="picker" aria-label="Connect other screens"><h3>Connect other screens</h3><p>Select apps to add. Tick currently connected apps to remove them.</p><div id="screen-list" class="screen-list"></div><div class="picker-actions"><button class="cancel" type="button" onpointerdown="window.closePicker()">Cancel</button><button class="remove" type="button" onpointerdown="window.removeScreens()">Remove selected</button><button class="confirm" type="button" onpointerdown="window.confirmScreens()">Connect selected</button></div></section>
+    <section class="workspace">
+      <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    </section>
+    <form id="chat-form" class="composer"><div class="composer-box"><input id="chat-input" aria-label="Ask Astra" placeholder="Ask Astra to work with connected screens…"><div class="composer-footer"><span class="command-chip">Only connected screens are used</span><div style="display:flex;gap:7px"><button id="stop-action" class="stop" type="button" aria-label="Stop current work">■</button><button class="send" type="submit" aria-label="Send">↑</button></div></div></div></form>
+  </aside>
+  <script>
+    const toggle = document.getElementById('open-toggle');
+    let activeConnectedScreens = [];
+    let activeRequestId = null;
+    let activeAbortController = null;
+    const invokeAstra = (command, args = {}) => {
+      if (window.__TAURI__?.core?.invoke) return window.__TAURI__.core.invoke(command, args);
+      if (window.__TAURI_INTERNALS__?.invoke) return window.__TAURI_INTERNALS__.invoke(command, args);
+      return Promise.reject(new Error('Astra native bridge is not ready.'));
+    };
+    function showChatWorkspace(names) {
+      activeConnectedScreens = names;
+      document.getElementById('screen-picker').classList.remove('open');
+      document.getElementById('connect-status').textContent = `Connected: ${names.length} screen${names.length === 1 ? '' : 's'}`;
+      document.getElementById('connect-screen').textContent = `✓ ${names.length} screen${names.length === 1 ? '' : 's'} connected`;
+    }
+    function showEmptyWorkspace() {
+      activeConnectedScreens = [];
+      document.getElementById('connect-status').textContent = 'Astra can only use screens you select.';
+      document.getElementById('connect-screen').textContent = '◉ Connect other screens';
+    }
+    async function restoreWorkspaceUI() {
+      try {
+        const names = await invokeAstra('get_connected_workspace_windows');
+        if (names.length) showChatWorkspace(names); else showEmptyWorkspace();
+      } catch (_) {}
+    }
+    async function refreshBrowserLink() {
+      const badge = document.getElementById('browser-link');
+      try {
+        const response = await fetch('http://127.0.0.1:8765/extension/status');
+        if (!response.ok) throw new Error();
+        const { linked_tab_count: count = 0 } = await response.json();
+        badge.textContent = count ? `✓ ${count} browser tab${count === 1 ? '' : 's'} linked · RAM only` : '';
+        badge.classList.toggle('visible', Boolean(count));
+      } catch (_) { badge.classList.remove('visible'); }
+    }
+    refreshBrowserLink();
+    window.setInterval(refreshBrowserLink, 1800);
+    let isOpening = false;
+    window.dockFromPet = async (event) => {
+      if (isOpening) return;
+      if (event.button !== 0 || event.target.closest('#pet-drag') || event.target.closest('#pet-quit')) return;
+      isOpening = true;
+      event.preventDefault();
+      toggle.checked = true;
+      document.getElementById('pet').style.display = 'none';
+      document.getElementById('panel').style.display = 'flex';
+      try { await invokeAstra('dock_assistant'); await restoreWorkspaceUI(); }
+      catch (error) {
+        console.error('Astra dock failed:', error);
+        toggle.checked = false;
+        document.getElementById('pet').style.display = '';
+        document.getElementById('panel').style.display = '';
+      }
+      finally { isOpening = false; }
+    };
+    window.closeAstra = async (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      toggle.checked = false;
+      document.getElementById('panel').style.display = 'none';
+      document.getElementById('pet').style.display = 'grid';
+      try { await invokeAstra('restore_workspace'); }
+      catch (error) { console.error('Astra restore failed:', error); }
+    };
+    window.quitAstra = async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      try { await invokeAstra('quit_astra'); }
+      catch (error) { console.error('Could not quit Astra:', error); }
+    };
+    window.openFullWorkspace = async () => {
+      // The dashboard is the main app. Opening it must first collapse this docked
+      // panel back into the pet so the user never sees two Astra surfaces at once.
+      toggle.checked = false;
+      document.getElementById('panel').style.display = 'none';
+      document.getElementById('pet').style.display = 'grid';
+      try { await invokeAstra('restore_workspace'); }
+      catch (error) { console.warn('Workspace restore skipped:', error); }
+      try { await invokeAstra('open_full_workspace'); }
+      catch (error) { console.error('Could not open full Astra workspace:', error); }
+    };
+    let isListingScreens = false;
+    let pickerRefreshTimer = null;
+    const withTimeout = (promise, ms, message) => Promise.race([
+      promise,
+      new Promise((_, reject) => window.setTimeout(() => reject(new Error(message)), ms))
+    ]);
+    function stopPickerLiveUpdate() {
+      if (pickerRefreshTimer) window.clearInterval(pickerRefreshTimer);
+      pickerRefreshTimer = null;
+    }
+    async function refreshScreenList(preserveChoices = true) {
+      const list = document.getElementById('screen-list');
+      const button = document.getElementById('connect-screen');
+      const previousChecks = preserveChoices
+        ? new Set([...list.querySelectorAll('input:checked')].map((item) => Number(item.value)))
+        : null;
+      let screens;
+      let connectedHandles;
+      try {
+        [screens, connectedHandles] = await withTimeout(Promise.all([
+          invokeAstra('list_workspace_windows'),
+          invokeAstra('get_connected_workspace_handles')
+        ]), 3500, 'Open-app list timed out.');
+      } catch (nativeError) {
+        // The local backend uses the same Windows handles. It keeps the consent picker usable
+        // while a slow third-party window temporarily blocks the Tauri bridge.
+        const response = await withTimeout(fetch('http://127.0.0.1:8765/windows'), 2500, 'Local app-list fallback is unavailable.');
+        if (!response.ok) throw nativeError;
+        const fallback = await response.json();
+        screens = fallback.windows || [];
+        try { connectedHandles = await withTimeout(invokeAstra('get_connected_workspace_handles'), 800, ''); }
+        catch (_) { connectedHandles = []; }
+      }
+      const connected = new Set(connectedHandles.map(Number));
+      const selected = previousChecks ?? connected;
+      list.innerHTML = screens.map((screen) => {
+        const checked = selected.has(Number(screen.handle)) ? ' checked' : '';
+        return `<label class="screen-option"><input type="checkbox" value="${screen.handle}"${checked}><span>${screen.title.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</span></label>`;
+      }).join('') || '<p>No other app windows found.</p>';
+      const selectedCount = connected.size;
+      button.textContent = selectedCount ? `✓ ${selectedCount} screen${selectedCount === 1 ? '' : 's'} connected` : '◉ Connect other screens';
+    }
+    window.connectScreen = async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (isListingScreens) return;
+      isListingScreens = true;
+      const button = document.getElementById('connect-screen');
+      const list = document.getElementById('screen-list');
+      const picker = document.getElementById('screen-picker');
+      const status = document.getElementById('connect-status');
+      button.textContent = 'Loading apps…';
+      status.textContent = 'Reading open app screens…';
+      picker.classList.add('open');
+      list.innerHTML = '<p>Loading open apps…</p>';
+      try {
+        await refreshScreenList(false);
+        stopPickerLiveUpdate();
+        pickerRefreshTimer = window.setInterval(() => {
+          if (picker.classList.contains('open')) refreshScreenList(true).catch(() => {});
+        }, 1800);
+      } catch (error) {
+        button.textContent = '◉ Connect other screens';
+        const message = String(error?.message || error || 'Unknown error');
+        status.textContent = 'Could not read open apps.';
+        list.innerHTML = `<p>Could not load the app list.</p><small style="color:#f3a3a3;line-height:1.4">${message.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</small><button type="button" class="retry-list" onclick="window.connectScreen(event)">Retry list</button>`;
+      }
+      finally { isListingScreens = false; }
+    };
+    document.getElementById('connect-screen').addEventListener('mouseup', window.connectScreen);
+    window.closePicker = async () => {
+      stopPickerLiveUpdate();
+      document.getElementById('screen-picker').classList.remove('open');
+      await restoreWorkspaceUI();
+    };
+    window.confirmScreens = async () => {
+      const handles = [...document.querySelectorAll('#screen-list input:checked')].map((item) => Number(item.value));
+      const status = document.getElementById('connect-status');
+      try {
+        const names = await invokeAstra('connect_workspace_windows', { handles });
+        stopPickerLiveUpdate();
+        showChatWorkspace(names);
+      } catch (error) { status.textContent = 'Select at least one app screen.'; }
+    };
+    window.removeScreens = async () => {
+      const handles = [...document.querySelectorAll('#screen-list input:checked')].map((item) => Number(item.value));
+      const status = document.getElementById('connect-status');
+      try {
+        const names = await invokeAstra('remove_workspace_windows', { handles });
+        if (names.length) showChatWorkspace(names); else showEmptyWorkspace();
+        window.closePicker();
+      } catch (error) { status.textContent = 'Select at least one connected screen to remove.'; }
+    };
+    const chatInput = document.getElementById('chat-input');
+    const chatLog = document.getElementById('chat-log');
+    const stopAction = document.getElementById('stop-action');
+    function addMessage(kind, text, detail = '') {
+      const message = document.createElement('div');
+      message.className = `message ${kind}`;
+      message.textContent = text;
+      if (detail) { const meta = document.createElement('small'); meta.textContent = detail; message.appendChild(meta); }
+      chatLog.appendChild(message);
+      document.querySelector('.workspace').scrollTop = document.querySelector('.workspace').scrollHeight;
+      return message;
+    }
+    function addPreview(action, contextDetail) {
+      const box = document.createElement('details'); box.className = 'preview';
+      const summary = document.createElement('summary'); summary.textContent = 'View proposed change';
+      const body = document.createElement('pre');
+      body.textContent = [`Target: ${action.target_app || 'No target'}`, `Action: ${action.action_type || 'No action'}`, `Why: ${action.rationale || 'No rationale returned'}`, '', 'Proposed payload:', typeof action.payload === 'string' ? action.payload : JSON.stringify(action.payload || {}, null, 2), '', contextDetail].join('\n');
+      box.append(summary, body); return box;
+    }
+    function setWorkingState(isWorking) { stopAction.classList.toggle('visible', isWorking); chatInput.disabled = isWorking; }
+    async function executeCommand(command, apply = false, actionId = null) {
+      const text = command === '/explain' ? '/explain the selected workspace' : command;
+      if (!apply) addMessage('user', text);
+      try {
+        const connectedScreens = activeConnectedScreens.length
+          ? activeConnectedScreens
+          : await invokeAstra('get_connected_workspace_windows');
+        if (!connectedScreens.length) { addMessage('astra', 'Connect at least one screen before running a command.'); return; }
+        activeRequestId = crypto.randomUUID();
+        activeAbortController = new AbortController();
+        setWorkingState(true);
+        const stage = apply ? 'Working: applying your approved action…' : `Working: reading ${connectedScreens.length} approved screen${connectedScreens.length === 1 ? '' : 's'} and preparing a plan…`;
+        addMessage('astra', stage);
+        const response = await fetch('http://127.0.0.1:8765/execute', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          signal: activeAbortController.signal,
+          body: JSON.stringify({ command: text, connected_screens: connectedScreens, apply, action_id: actionId, request_id: activeRequestId })
+        });
+        if (!response.ok) {
+          let detail = `Backend returned ${response.status}`;
+          try { detail = (await response.json()).detail || detail; } catch (_) {}
+          throw new Error(detail);
+        }
+        const result = await response.json();
+        const action = result.ai_action || {};
+        const detail = action.target_app ? `${action.action_type || 'action'} · ${action.target_app}` : 'Completed locally';
+        const context = result.context_summary || {};
+        const aiLabel = result.ai_mode === 'gemini' ? 'Gemini AI plan' : 'Local demo plan (API key not detected)';
+        const contextDetail = `${aiLabel} · ${context.approved_screen_count || connectedScreens.length} approved screen${(context.approved_screen_count || connectedScreens.length) === 1 ? '' : 's'}${context.approved_browser_tab_count ? ` · ${context.approved_browser_tab_count} approved browser tab${context.approved_browser_tab_count === 1 ? '' : 's'}` : ''}`;
+        const resultMessage = result.status === 'success' ? `Finished: ${result.message || 'Action completed.'}` : result.message || 'Command completed.';
+        const resultNode = addMessage('astra', resultMessage, `${detail} · ${contextDetail}`);
+        if (result.status === 'preview') resultNode.appendChild(addPreview(action, contextDetail));
+        if (!apply && result.status === 'preview' && result.action_id && action.action_type !== 'explain') {
+          const note = document.createElement('small');
+          note.textContent = `Starting work in ${action.target_app}. Press ■ Stop to cancel while it is working.`;
+          resultNode.appendChild(note);
+          return await executeCommand(command, true, result.action_id);
+        } else if (!apply && result.status === 'preview' && action.action_type === 'explain') {
+          const note = document.createElement('small');
+          note.textContent = 'Finished: no app change was needed or safe for this request.';
+          resultNode.appendChild(note);
+        }
+      } catch (error) {
+        if (error.name === 'AbortError') addMessage('astra', 'Stopped. No pending preview will be applied.');
+        else addMessage('astra', 'Astra could not prepare the request.', String(error.message || error));
+      } finally {
+        activeRequestId = null; activeAbortController = null; setWorkingState(false);
+      }
+    }
+    window.runCommand = (command) => executeCommand(command);
+    stopAction.addEventListener('click', async () => {
+      if (!activeRequestId) return;
+      const requestId = activeRequestId;
+      activeAbortController?.abort();
+      try { await fetch(`http://127.0.0.1:8765/cancel/${encodeURIComponent(requestId)}`, { method: 'POST' }); } catch (_) {}
+    });
+    document.getElementById('chat-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const command = chatInput.value.trim();
+      if (!command) return;
+      chatInput.value = '';
+      window.runCommand(command);
+    });
+  </script>
+</body>
+</html>

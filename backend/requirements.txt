@@ -1,0 +1,8 @@
+fastapi==0.110.0
+uvicorn==0.28.0
+mss==9.0.1
+pygetwindow==0.0.9
+pyautogui==0.9.54
+pyperclip==1.8.2
+openai==1.14.1
+pydantic==2.6.4

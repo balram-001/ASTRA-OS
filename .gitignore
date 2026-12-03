@@ -1,0 +1,49 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Local secrets and local backend runtime files
+backend/.env
+backend/__pycache__/
+backend/*.log
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# Tauri & Rust heavy builds
+target-release/
+src-tauri/target/
+
+# Next.js website builds
+website/.next/
+website/node_modules/
+
+# Root secrets & Python venv
+.env
+venv/
+.venv/
+# All Rust / Tauri build folders
+**/target*/
+target*/
+
+# Python / PyInstaller build folders
+.build/
+build/
+dist/

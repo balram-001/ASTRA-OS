@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Astra OS Multi-Tab Bridge",
+  "version": "1.0.0",
+  "description": "Zero-trust, single-tab isolated browser bridge for Astra OS.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

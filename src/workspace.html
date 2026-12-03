@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Astra OS — Privacy Workspace</title>
+  <style>
+    :root { color-scheme: dark; --bg:#10151e; --panel:#171e29; --line:#29384a; --text:#edf3f7; --muted:#98a6b5; --mint:#54e2b2; --mint-bg:#133a34; --red:#ee9b9b; }
+    * { box-sizing:border-box; } body { margin:0; min-height:100vh; font-family:Inter,Segoe UI,Arial,sans-serif; background:linear-gradient(130deg,#0d1119,#151b26 50%,#101923); color:var(--text); }
+    header { height:72px; padding:0 34px; display:flex; align-items:center; border-bottom:1px solid var(--line); background:rgba(16,21,30,.84); }
+    .mark { width:38px; height:38px; border-radius:12px; display:grid; place-items:center; margin-right:13px; color:#06211b; font-size:21px; background:linear-gradient(150deg,#5ee7bd,#34ae8b); }
+    .brand b { font-size:17px; letter-spacing:.08em; } .brand span { display:block; margin-top:3px; color:var(--muted); font-size:12px; letter-spacing:.06em; }
+    .live { margin-left:auto; margin-right:17px; font-size:13px; color:#bcebdc; } .live::before { content:'●'; color:var(--mint); margin-right:7px; }
+    .close { border:1px solid var(--line); background:#202937; color:#d9e3ea; border-radius:9px; padding:8px 13px; cursor:pointer; }
+    main { max-width:1240px; margin:auto; padding:34px; display:grid; grid-template-columns:1.1fr .9fr; gap:22px; }
+    .intro { grid-column:1/-1; display:flex; justify-content:space-between; align-items:end; } h1 { margin:0; font-size:30px; letter-spacing:-.04em; } .intro p { margin:8px 0 0; color:var(--muted); max-width:650px; line-height:1.5; } .badge { color:#cdf9e7; border:1px solid #2d7d68; background:var(--mint-bg); padding:9px 12px; border-radius:9px; font-size:13px; white-space:nowrap; }
+    section { border:1px solid var(--line); border-radius:15px; background:rgba(23,30,41,.9); padding:21px; } h2 { margin:0 0 15px; font-size:16px; } .sub { margin:-8px 0 17px; color:var(--muted); font-size:13px; line-height:1.45; }
+    .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; } .metric { border:1px solid #2c3a4b; background:#121923; padding:14px; border-radius:11px; } .metric strong { display:block; font-size:21px; color:var(--mint); } .metric span { display:block; margin-top:5px; color:var(--muted); font-size:12px; }
+    .flow { display:grid; gap:0; } .flow div { padding:12px 0; border-bottom:1px solid #263345; display:flex; align-items:center; justify-content:space-between; font-size:14px; } .flow div:last-child { border:0; } .flow small { color:var(--muted); } .ok { color:var(--mint); } .warn { color:#edc77a; }
+    .proof { display:grid; gap:9px; } .proof-row { display:flex; justify-content:space-between; gap:16px; padding:11px 12px; border:1px solid #2c3a4b; border-radius:9px; background:#121923; font-size:13px; } .proof-row b { color:#dce8e9; } .proof-row span { color:var(--mint); text-align:right; } .proof-row span.warn { color:#edc77a; }
+    .timeline { max-height:330px; overflow:auto; display:grid; gap:9px; } .event { border-left:3px solid #39536d; background:#131b26; padding:11px 12px; border-radius:0 8px 8px 0; } .event.capture,.event.preview,.event.apply { border-left-color:var(--mint); } .event.error,.event.blocked { border-left-color:var(--red); } .event b { display:block; font-size:13px; } .event span { color:var(--muted); display:block; margin-top:3px; font-size:12px; }
+    .api { display:grid; gap:10px; } .api-row { padding:14px; border-radius:10px; background:#121923; border:1px solid #2b394b; } .api-row b { display:block; font-size:14px; } .api-row p { margin:6px 0 0; color:var(--muted); font-size:13px; line-height:1.45; } code { color:#a8f4d6; }
+    .key-entry { display:flex; gap:8px; margin-top:11px; } .key-entry input { min-width:0; flex:1; border:1px solid #3b5068; border-radius:7px; background:#0d141e; color:var(--text); padding:9px 10px; } .key-entry button { border:0; border-radius:7px; background:var(--mint); color:#06211b; padding:9px 11px; font-weight:700; cursor:pointer; }
+    footer { padding:0 34px 28px; color:#718092; font-size:12px; }
+    @media(max-width:800px) { main { padding:20px; grid-template-columns:1fr; } .intro { align-items:start; gap:14px; flex-direction:column; } .metrics { grid-template-columns:1fr; } header { padding:0 20px; } }
+  </style>
+</head>
+<body>
+  <header><div class="mark">✦</div><div class="brand"><b>ASTRA OS</b><span>PRIVACY WORKSPACE</span></div><div class="live">Local runtime</div><button class="close" type="button" onclick="closeWorkspace()">Close workspace</button></header>
+  <main>
+    <div class="intro"><div><h1>Privacy, data flow & activity</h1><p>See exactly what Astra is allowed to use. This dashboard never shows prompts, screenshots, API keys, or copied content.</p></div><div class="badge" id="runtime-badge">Checking local runtime…</div></div>
+    <section><h2>Data boundary</h2><p class="sub">Astra captures only connected screens. Temporary visual context is held in RAM for the request and then cleared.</p><div class="metrics"><div class="metric"><strong id="disk">0 B</strong><span>Tracked Astra payload writes</span></div><div class="metric"><strong id="events-count">0</strong><span>Recent in-memory events</span></div><div class="metric"><strong id="api-mode">—</strong><span>Current AI mode</span></div></div><div class="flow" style="margin-top:16px"><div><span>Selected app screens</span><small class="ok">Explicit consent only</small></div><div><span>PII local scrubber</span><small class="ok">Before external processing</small></div><div><span>Screen / browser context</span><small class="ok">Cleared after each request</small></div><div><span>External AI provider</span><small class="warn">Provider policy applies</small></div></div></section>
+    <section><h2>Security proof: current access</h2><p class="sub">This is live local evidence from Astra. It does not display private screen or tab content.</p><div class="proof"><div class="proof-row"><b>Allowed app screens</b><span id="allowed-screens">Checking…</span></div><div class="proof-row"><b>Whitelisted browser tabs</b><span id="proof-tabs">Checking…</span></div><div class="proof-row"><b>Screen frames in Astra RAM</b><span id="proof-frames">Checking…</span></div><div class="proof-row"><b>Last temporary-context flush</b><span id="proof-flush">Waiting for a task</span></div><div class="proof-row"><b>Every other app/window</b><span>Blind — not allowed by capture gate</span></div><div class="proof-row"><b>External provider retention</b><span class="warn">Not verified by Astra</span></div></div></section>
+    <section><h2>API options</h2><p class="sub">Keys stay in the local backend configuration and are never displayed in Astra.</p><div class="api"><div class="api-row"><b id="personal-title">Personal developer API</b><p id="personal-copy">Checking local configuration…</p><div class="key-entry"><input id="personal-key" type="password" autocomplete="off" placeholder="Paste personal Gemini key for this session"><button type="button" onclick="savePersonalKey()">Use key</button></div></div><div class="api-row"><b>Managed Astra API</b><p>Reserved for a later release. It is disabled now, so there is no Astra-managed API charge.</p></div><div class="api-row"><b>Permanent local setup</b><p>Add <code>GEMINI_API_KEY</code> to <code>%LOCALAPPDATA%\\Astra OS\\backend\\.env</code>, then reopen Astra.</p></div></div></section>
+    <section><h2>Real-time privacy activity</h2><p class="sub">Activity labels only — no private source content is logged here.</p><div class="timeline" id="timeline"><div class="event"><b>Waiting for local backend activity</b><span>Run a task from the pet panel to see the flow here.</span></div></div></section>
+    <section><h2>What Astra does not retain</h2><p class="sub">This is the current local MVP behavior, not a claim about an external AI provider's retention policy.</p><div class="flow"><div><span>Screen captures</span><small class="ok">No Astra disk save</small></div><div><span>Action plans</span><small class="ok">RAM only; cleared after task</small></div><div><span>Browser tab context</span><small class="ok">RAM only; cleared after request</small></div><div><span>API secret</span><small class="ok">Backend-only; never rendered</small></div></div></section>
+  </main>
+  <footer>Refreshes every 2 seconds while this workspace is open.</footer>
+  <script>
+    const invoke = (name, args = {}) => window.__TAURI__?.core?.invoke ? window.__TAURI__.core.invoke(name, args) : window.__TAURI_INTERNALS__?.invoke(name, args);
+    const safe = (text) => String(text).replaceAll('&','&amp;').replaceAll('<','&lt;');
+    async function closeWorkspace() { try { await invoke('close_full_workspace'); } catch (_) { window.close(); } }
+    async function savePersonalKey() {
+      const input = document.getElementById('personal-key'); const key = input.value;
+      if (!key) return;
+      try {
+        const response = await fetch('http://127.0.0.1:8765/config/personal-api', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({api_key:key}) });
+        if (!response.ok) throw new Error('Could not configure key');
+        input.value = ''; await refresh();
+      } catch (_) { document.getElementById('personal-copy').textContent = 'Could not reach the local backend. Start backend/server.py, then try again.'; }
+    }
+    async function refresh() {
+      try {
+        const [configRes, auditRes, proofRes, allowedScreens] = await Promise.all([
+          fetch('http://127.0.0.1:8765/config'),
+          fetch('http://127.0.0.1:8765/audit'),
+          fetch('http://127.0.0.1:8765/privacy-proof'),
+          invoke('get_connected_workspace_windows').catch(() => [])
+        ]);
+        const config = await configRes.json(); const audit = await auditRes.json(); const proof = await proofRes.json();
+        document.getElementById('disk').textContent = `${config.disk_writes_by_astra || 0} B`;
+        document.getElementById('api-mode').textContent = config.api_mode === 'personal_gemini' ? 'Personal' : 'Local demo';
+        document.getElementById('events-count').textContent = audit.events.length;
+        document.getElementById('runtime-badge').textContent = config.personal_api_configured ? 'Personal API ready · local backend' : 'Local demo mode · no API key';
+        document.getElementById('personal-title').textContent = config.personal_api_configured ? 'Personal developer API · ready' : 'Personal developer API · not configured';
+        document.getElementById('personal-copy').textContent = config.personal_api_configured ? 'A local personal key is configured. The key value is never exposed to this dashboard.' : 'No personal key detected. Astra will use safe local demo responses until one is configured.';
+        document.getElementById('allowed-screens').textContent = allowedScreens.length ? `${allowedScreens.length}: ${allowedScreens.join(' · ')}` : 'None — Astra is blind';
+        document.getElementById('proof-tabs').textContent = proof.linked_browser_tabs ? `${proof.linked_browser_tabs} explicitly linked` : 'None';
+        document.getElementById('proof-frames').textContent = proof.screen_frames_in_ram ? `${proof.screen_frames_in_ram} active` : '0 — flushed / idle';
+        document.getElementById('proof-flush').textContent = proof.last_flush_at ? `${proof.last_flush_at} · RAM cleared` : 'Waiting for a task';
+        const events = audit.events || [];
+        document.getElementById('timeline').innerHTML = events.length ? events.map((event) => `<div class="event ${safe(event.kind)}"><b>${safe(event.message)}</b><span>${safe(event.timestamp)} · RAM-only activity marker</span></div>`).join('') : '<div class="event"><b>No activity yet</b><span>Run a preview from the pet panel to see it here.</span></div>';
+      } catch (_) { document.getElementById('runtime-badge').textContent = 'Local backend is offline'; }
+    }
+    refresh(); window.setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

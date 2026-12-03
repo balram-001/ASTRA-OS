@@ -1,0 +1,27 @@
+[package]
+name = "astra-os"
+version = "0.1.0"
+description = "Ultra-Lightweight Cross-App Desktop AI Layer"
+authors = ["Solo Founder"]
+edition = "2021"
+
+[lib]
+name = "astra_os_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
