@@ -1,43 +1,37 @@
-// Astra OS local action bridge. It accepts actions only for tabs the user whitelisted.
-let bridge;
+let pollTimer;
 
-function registerTabs() {
-  chrome.storage.session.get(['whitelistedTabIds'], ({ whitelistedTabIds = [] }) => {
-    if (bridge?.readyState === WebSocket.OPEN) bridge.send(JSON.stringify({ type: 'register', tab_ids: whitelistedTabIds }));
-  });
-}
-
-function connectBridge() {
-  if (bridge && (bridge.readyState === WebSocket.OPEN || bridge.readyState === WebSocket.CONNECTING)) return;
-  bridge = new WebSocket('ws://127.0.0.1:8765/extension/actions');
-  bridge.onopen = registerTabs;
-  bridge.onmessage = async (event) => {
-    let action;
-    try { action = JSON.parse(event.data); } catch (_) { return; }
-    if (action.type !== 'fill_form' || !Array.isArray(action.fields)) return;
-    chrome.storage.session.get(['whitelistedTabIds'], async ({ whitelistedTabIds = [] }) => {
+async function pollActions() {
+  const { whitelistedTabIds = [] } = await chrome.storage.session.get(['whitelistedTabIds']);
+  if (!whitelistedTabIds.length) return;
+  try {
+    const query = whitelistedTabIds.map((tabId) => `tab_id=${encodeURIComponent(tabId)}`).join('&');
+    const payload = await fetch(`http://127.0.0.1:8765/extension/actions?${query}`).then((response) => response.json());
+    for (const action of payload.actions || []) {
+      if (action.type !== 'fill' || !Array.isArray(action.fields)) continue;
+      let applied = 0;
       for (const tabId of whitelistedTabIds) {
         try {
           const result = await chrome.scripting.executeScript({ target: { tabId }, func: fillApprovedFormFields, args: [action.fields] });
-          const applied = result?.[0]?.result?.applied || 0;
-          if (applied > 0) { bridge?.send(JSON.stringify({ type: 'applied', action_id: action.action_id, tab_id: tabId, field_count: applied })); break; }
-        } catch (_) { /* Closed/navigated tab: skip safely. */ }
+          applied = result?.[0]?.result?.applied || 0;
+          if (applied > 0) break;
+        } catch (_) {}
       }
-    });
-  };
-  bridge.onclose = () => { bridge = undefined; setTimeout(connectBridge, 2000); };
-  bridge.onerror = () => bridge?.close();
+      await fetch('http://127.0.0.1:8765/extension/action-result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action_id: action.action_id, ok: applied > 0, field_count: applied }) });
+    }
+  } catch (_) {}
 }
 
-// Deliberately do not connect when Chrome starts or when the extension loads.
-// The local bridge is activated only after the user presses “Send Connected Tabs to Astra”.
-// This avoids background access and avoids noisy connection errors while the backend is offline.
+function connectBridge() {
+  if (pollTimer) return;
+  pollActions();
+  pollTimer = setInterval(pollActions, 1200);
+}
+
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === 'connect_astra_bridge') connectBridge();
 });
-chrome.storage.onChanged.addListener((_changes, area) => { if (area === 'session') registerTabs(); });
+chrome.storage.onChanged.addListener((_changes, area) => { if (area === 'session') pollActions(); });
 
-// Runs inside the approved tab. Passwords, OTPs, payment, files and hidden fields are excluded.
 async function fillApprovedFormFields(fields) {
   const allowedTypes = new Set(['text', 'email', 'tel', 'number', 'url', 'search']);
   let applied = 0;

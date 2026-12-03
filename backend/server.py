@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 import re
 import time
-import urllib.error
-import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -46,12 +44,10 @@ load_local_env()
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-# RAM-only state. Never written to files or a database.
 PENDING_ACTIONS: Dict[str, dict] = {}
 BROWSER_CONTEXTS: Dict[str, dict] = {}
 AUDIT_EVENTS: List[dict] = []
 CANCELLED_REQUESTS: set[str] = set()
-# Live, RAM-only bridge to the user-installed Chrome extension, keyed by Chrome tab id.
 EXTENSION_CLIENTS: Dict[str, WebSocket] = {}
 BROWSER_ACTION_RESULTS: Dict[str, int] = {}
 CONTEXT_PROOF = {
@@ -61,10 +57,6 @@ CONTEXT_PROOF = {
     "tracked_payload_disk_writes": 0,
 }
 
-# Native Windows input keeps the production backend small.  Astra captures
-# screens with mss, so pyautogui/Pillow (and its optional CV dependencies) are
-# unnecessary.  SendInput also makes each character visibly appear in the
-# approved foreground app.
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
@@ -119,6 +111,50 @@ def _press_key(virtual_key: int) -> None:
     user32 = ctypes.windll.user32
     user32.keybd_event(virtual_key, 0, 0, 0)
     user32.keybd_event(virtual_key, 0, KEYEVENTF_KEYUP, 0)
+
+
+def windows_https_post(host: str, path: str, headers: Dict[str, str], body: bytes) -> bytes:
+    """POST through Windows WinHTTP, keeping TLS in the OS rather than Python/OpenSSL.
+
+    This is used only for the user's directly configured Gemini API request.
+    The app remains local-only otherwise, and certificate validation is handled
+    by the Windows HTTPS stack.
+    """
+    winhttp = ctypes.WinDLL("winhttp", use_last_error=True)
+    session = connection = request = None
+    try:
+        session = winhttp.WinHttpOpen("Astra OS/0.1", 0, None, None, 0)
+        if not session:
+            raise OSError(ctypes.get_last_error(), "Could not open Windows HTTPS session")
+        connection = winhttp.WinHttpConnect(session, host, 443, 0)
+        if not connection:
+            raise OSError(ctypes.get_last_error(), "Could not connect to Gemini")
+        request = winhttp.WinHttpOpenRequest(connection, "POST", path, None, None, None, 0x00800000)
+        if not request:
+            raise OSError(ctypes.get_last_error(), "Could not create HTTPS request")
+        header_text = "\r\n".join(f"{name}: {value}" for name, value in headers.items())
+        header_buffer = ctypes.create_unicode_buffer(header_text)
+        payload = ctypes.create_string_buffer(body)
+        if not winhttp.WinHttpSendRequest(request, header_buffer, len(header_text), payload, len(body), len(body), 0):
+            raise OSError(ctypes.get_last_error(), "Could not send Gemini request")
+        if not winhttp.WinHttpReceiveResponse(request, None):
+            raise OSError(ctypes.get_last_error(), "Gemini did not respond")
+        response = bytearray()
+        available = ctypes.c_ulong(0)
+        while winhttp.WinHttpQueryDataAvailable(request, ctypes.byref(available)) and available.value:
+            chunk = ctypes.create_string_buffer(available.value)
+            read = ctypes.c_ulong(0)
+            if not winhttp.WinHttpReadData(request, chunk, available.value, ctypes.byref(read)):
+                raise OSError(ctypes.get_last_error(), "Could not read Gemini response")
+            response.extend(chunk.raw[:read.value])
+        return bytes(response)
+    finally:
+        if request:
+            winhttp.WinHttpCloseHandle(request)
+        if connection:
+            winhttp.WinHttpCloseHandle(connection)
+        if session:
+            winhttp.WinHttpCloseHandle(session)
 
 
 def audit_event(kind: str, message: str, **details) -> None:
@@ -264,7 +300,6 @@ async def receive_extension_context(req: TabContextRequest):
     if len(req.tabs) > 5:
         raise HTTPException(status_code=400, detail="Astra accepts at most 5 whitelisted browser tabs.")
 
-    # A new extension submission replaces its previous batch but never touches other RAM context.
     for key in [key for key in BROWSER_CONTEXTS if key.startswith("extension:")]:
         del BROWSER_CONTEXTS[key]
 
@@ -472,15 +507,16 @@ def gemini_plan(command: str, screen_titles: List[str], frames: List[str], brows
     parts = [{"text": prompt}] + [{"inline_data": {"mime_type": "image/png", "data": frame}} for frame in frames[:3]]
     body = json.dumps({"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}).encode()
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-    request = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        data=body, headers={"Content-Type": "application/json", "x-goog-api-key": key}, method="POST",
-    )
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            answer = json.load(response)["candidates"][0]["content"]["parts"][0]["text"]
+        response = windows_https_post(
+            "generativelanguage.googleapis.com",
+            f"/v1beta/models/{model}:generateContent",
+            {"Content-Type": "application/json", "x-goog-api-key": key},
+            body,
+        )
+        answer = json.loads(response.decode("utf-8"))["candidates"][0]["content"]["parts"][0]["text"]
         plan = json.loads(answer)
-    except (urllib.error.URLError, urllib.error.HTTPError, KeyError, IndexError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, KeyError, IndexError, json.JSONDecodeError) as error:
         raise HTTPException(status_code=502, detail=f"Gemini planning failed: {error}")
     if not isinstance(plan, dict):
         return safe_explain_plan(targets, "the response was not a JSON plan")
@@ -532,8 +568,6 @@ def apply_action(plan: dict, approved_windows, request_id: Optional[str] = None)
     focus_selected_window(targets[0], target)
     payload = plan.get("payload", "")
     if plan.get("action_type") == "fill_rows" and payload:
-        # For a real spreadsheet plan, Gemini may return JSON such as
-        # [["Invoice 1", "250"], ["Invoice 2", "180"]].
         try:
             rows = json.loads(payload) if isinstance(payload, str) else payload
         except json.JSONDecodeError:
@@ -643,6 +677,4 @@ async def execute_command(req: CommandRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    # The packaged sidecar has no console (sys.stderr is None), so avoid
-    # Uvicorn's coloured default formatter which calls stderr.isatty().
     uvicorn.run(app, host="127.0.0.1", port=8765, log_config=None, access_log=False)

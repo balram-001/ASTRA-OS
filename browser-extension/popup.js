@@ -11,11 +11,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         notice.className = `notice ${type}`;
     }
 
-    // Fetch every normal Chrome window in this *same Chrome profile*.
-    // Chrome intentionally prevents one profile's extension from reading another profile.
     const tabs = (await chrome.tabs.query({})).filter((tab) => !tab.incognito);
 
-    // Load previously whitelisted tabs from volatile session storage
     chrome.storage.session.get(['whitelistedTabIds', 'lastContextSent'], (data) => {
         const whitelistedIds = data.whitelistedTabIds || [];
         renderTabCheckboxes(tabs, whitelistedIds);
@@ -51,7 +48,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateStatus(selectedIds.length);
     }
 
-    // Save whitelisted tabs to volatile session storage (0 bytes on disk)
     saveWhitelistBtn.addEventListener('click', () => {
         const checkboxes = tabListEl.querySelectorAll('input[type="checkbox"]');
         const selectedIds = [];
@@ -74,7 +70,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     });
 
-    // Send whitelisted tab contexts as a JSON array to backend
     sendBtn.addEventListener('click', async () => {
         sendBtn.disabled = true;
         sendBtn.classList.add('sending');
@@ -118,8 +113,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                     chrome.storage.session.set({
                         lastContextSent: { count: sentCount, sentAt: Date.now() }
                     });
-                    // User has explicitly approved and sent these tabs; now enable the local
-                    // action bridge for this session. No bridge connection occurs before this.
                     chrome.runtime.sendMessage({ type: 'connect_astra_bridge' });
                     statusDot.classList.add('connected');
                     statusText.textContent = `✓ Context sent successfully · ${sentCount} tab${sentCount === 1 ? '' : 's'}`;
@@ -152,7 +145,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// Injected helper: reads visible text only; it never edits the page or reads form values.
 function extractTabContentAndScrub(tabId) {
     const scrub = (value) => String(value)
         .replace(/sk-[a-zA-Z0-9]{20,}/g, '[REDACTED_API_KEY]')

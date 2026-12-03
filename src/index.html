@@ -155,8 +155,6 @@
       catch (error) { console.error('Could not quit Astra:', error); }
     };
     window.openFullWorkspace = async () => {
-      // The dashboard is the main app. Opening it must first collapse this docked
-      // panel back into the pet so the user never sees two Astra surfaces at once.
       toggle.checked = false;
       document.getElementById('panel').style.display = 'none';
       document.getElementById('pet').style.display = 'grid';
@@ -189,8 +187,6 @@
           invokeAstra('get_connected_workspace_handles')
         ]), 3500, 'Open-app list timed out.');
       } catch (nativeError) {
-        // The local backend uses the same Windows handles. It keeps the consent picker usable
-        // while a slow third-party window temporarily blocks the Tauri bridge.
         const response = await withTimeout(fetch('http://127.0.0.1:8765/windows'), 2500, 'Local app-list fallback is unavailable.');
         if (!response.ok) throw nativeError;
         const fallback = await response.json();

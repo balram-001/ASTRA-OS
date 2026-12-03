@@ -24,8 +24,6 @@ use windows_sys::Win32::{
 static PREVIOUS_APP_RECT: Mutex<Option<(isize, RECT, bool)>> = Mutex::new(None);
 static LAST_WORKSPACE_WINDOW: Mutex<Option<isize>> = Mutex::new(None);
 static CONNECTED_WORKSPACES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
-// Only this child is terminated by Quit Astra.  If the user is developing with
-// their own backend already on port 8765, Astra does not own or kill it.
 static BUNDLED_BACKEND_PROCESS: Mutex<Option<Child>> = Mutex::new(None);
 
 fn local_backend_is_running() -> bool {
@@ -34,7 +32,6 @@ fn local_backend_is_running() -> bool {
 }
 
 fn start_bundled_backend(app: &tauri::App) {
-    // The backend binds to 127.0.0.1 only. It is not a remote Astra server.
     if local_backend_is_running() {
         return;
     }
@@ -42,10 +39,10 @@ fn start_bundled_backend(app: &tauri::App) {
         .path()
         .resource_dir()
         .ok()
-        .map(|directory| directory.join("binaries").join("astra-backend.exe"));
+        .map(|directory| directory.join("binaries").join("astra-backend-v2.exe"));
     let development_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
-        .join("astra-backend.exe");
+        .join("astra-backend-v2.exe");
     let backend = installed_path
         .filter(|path| path.exists())
         .unwrap_or(development_path);
@@ -104,8 +101,6 @@ unsafe extern "system" fn collect_workspace_windows(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // The dashboard's native X hides it instead of destroying it. The pet can therefore
-        // reliably reopen the same dashboard for the entire app session.
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -125,8 +120,6 @@ pub fn run() {
         )
         .setup(|app| {
             start_bundled_backend(app);
-            // The dashboard is the real application. The separate pet is only a compact,
-            // always-available command surface created after the app itself has launched.
             let pet = WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("index.html".into()))
                 .title("Astra OS Pet")
                 .inner_size(116.0, 116.0)
@@ -172,8 +165,6 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_millis(120));
             });
             let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
-            // Windows reserves Alt+Space for its system menu. Register it when the OS permits,
-            // but never let that reservation stop Astra from starting.
             let _ = app.global_shortcut().register(shortcut);
             let fallback = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);
             app.global_shortcut().register(fallback)?;
@@ -296,7 +287,6 @@ fn restore_workspace(app: AppHandle) -> Result<(), String> {
         .take()
     {
         unsafe {
-            // A docked window must be restored before returning to its saved bounds.
             ShowWindow(hwnd as _, SW_RESTORE);
             SetWindowPos(
                 hwnd as _,
