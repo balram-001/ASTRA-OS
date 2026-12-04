@@ -1,6 +1,6 @@
 [package]
 name = "astra-os"
-version = "0.1.0"
+version = "0.1.1"
 description = "Ultra-Lightweight Cross-App Desktop AI Layer"
 authors = ["Solo Founder"]
 edition = "2021"
