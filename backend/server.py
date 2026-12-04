@@ -7,23 +7,19 @@ import os
 from pathlib import Path
 import re
 import time
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
 
 import mss
 import pygetwindow as gw
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 
 def load_local_env() -> None:
-    """Load a local-only key file without logging or exposing its values.
-
-    The installed sidecar reads %LOCALAPPDATA%/Astra OS/backend/.env so an
-    update cannot overwrite a user's key.  The source-tree .env remains a
-    development fallback.
-    """
     app_data = Path(os.getenv("LOCALAPPDATA", Path.home())) / "Astra OS" / "backend" / ".env"
     candidates = [app_data, Path(__file__).with_name(".env")]
     for env_file in candidates:
@@ -50,6 +46,8 @@ AUDIT_EVENTS: List[dict] = []
 CANCELLED_REQUESTS: set[str] = set()
 EXTENSION_CLIENTS: Dict[str, WebSocket] = {}
 BROWSER_ACTION_RESULTS: Dict[str, int] = {}
+BROWSER_ACTION_QUEUE: Dict[str, List[dict]] = {}
+PERSONAL_API_STATUS = "configured" if os.getenv("GEMINI_API_KEY") else "not_configured"
 CONTEXT_PROOF = {
     "screen_frames_in_ram": 0,
     "browser_tabs_in_ram": 0,
@@ -62,10 +60,14 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 VK_RETURN = 0x0D
 VK_TAB = 0x09
+VK_CONTROL = 0x11
 VK_HOME = 0x24
+VK_END = 0x23
 VK_DOWN = 0x28
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_WHEEL = 0x0800
+SW_RESTORE = 9
 
 
 class _KEYBDINPUT(ctypes.Structure):
@@ -113,52 +115,74 @@ def _press_key(virtual_key: int) -> None:
     user32.keybd_event(virtual_key, 0, KEYEVENTF_KEYUP, 0)
 
 
-def windows_https_post(host: str, path: str, headers: Dict[str, str], body: bytes) -> bytes:
-    """POST through Windows WinHTTP, keeping TLS in the OS rather than Python/OpenSSL.
+def _press_chord(modifier: int, virtual_key: int) -> None:
+    user32 = ctypes.windll.user32
+    user32.keybd_event(modifier, 0, 0, 0)
+    user32.keybd_event(virtual_key, 0, 0, 0)
+    user32.keybd_event(virtual_key, 0, KEYEVENTF_KEYUP, 0)
+    user32.keybd_event(modifier, 0, KEYEVENTF_KEYUP, 0)
 
-    This is used only for the user's directly configured Gemini API request.
-    The app remains local-only otherwise, and certificate validation is handled
-    by the Windows HTTPS stack.
-    """
-    winhttp = ctypes.WinDLL("winhttp", use_last_error=True)
-    session = connection = request = None
+
+def smooth_move_cursor(target_x: int, target_y: int, steps: int = 20, delay: float = 0.015) -> None:
+    """Move mouse cursor smoothly across the screen."""
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    pt = POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+    start_x, start_y = pt.x, pt.y
+
+    for i in range(1, steps + 1):
+        curr_x = int(start_x + (target_x - start_x) * (i / steps))
+        curr_y = int(start_y + (target_y - start_y) * (i / steps))
+        ctypes.windll.user32.SetCursorPos(curr_x, curr_y)
+        time.sleep(delay)
+
+
+def visible_scroll(ticks: int = 4, direction: int = -120) -> None:
+    """Perform visible smooth scrolling on the active page."""
+    user32 = ctypes.windll.user32
+    for _ in range(ticks):
+        user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, direction, 0)
+        time.sleep(0.15)
+
+
+def windows_https_post(host: str, path: str, headers: Dict[str, str], body: bytes) -> bytes:
+    request = urllib.request.Request(
+        f"https://{host}{path}",
+        data=body,
+        headers={**headers, "User-Agent": "Astra-OS/0.1"},
+        method="POST",
+    )
     try:
-        session = winhttp.WinHttpOpen("Astra OS/0.1", 0, None, None, 0)
-        if not session:
-            raise OSError(ctypes.get_last_error(), "Could not open Windows HTTPS session")
-        connection = winhttp.WinHttpConnect(session, host, 443, 0)
-        if not connection:
-            raise OSError(ctypes.get_last_error(), "Could not connect to Gemini")
-        request = winhttp.WinHttpOpenRequest(connection, "POST", path, None, None, None, 0x00800000)
-        if not request:
-            raise OSError(ctypes.get_last_error(), "Could not create HTTPS request")
-        header_text = "\r\n".join(f"{name}: {value}" for name, value in headers.items())
-        header_buffer = ctypes.create_unicode_buffer(header_text)
-        payload = ctypes.create_string_buffer(body)
-        if not winhttp.WinHttpSendRequest(request, header_buffer, len(header_text), payload, len(body), len(body), 0):
-            raise OSError(ctypes.get_last_error(), "Could not send Gemini request")
-        if not winhttp.WinHttpReceiveResponse(request, None):
-            raise OSError(ctypes.get_last_error(), "Gemini did not respond")
-        response = bytearray()
-        available = ctypes.c_ulong(0)
-        while winhttp.WinHttpQueryDataAvailable(request, ctypes.byref(available)) and available.value:
-            chunk = ctypes.create_string_buffer(available.value)
-            read = ctypes.c_ulong(0)
-            if not winhttp.WinHttpReadData(request, chunk, available.value, ctypes.byref(read)):
-                raise OSError(ctypes.get_last_error(), "Could not read Gemini response")
-            response.extend(chunk.raw[:read.value])
-        return bytes(response)
-    finally:
-        if request:
-            winhttp.WinHttpCloseHandle(request)
-        if connection:
-            winhttp.WinHttpCloseHandle(connection)
-        if session:
-            winhttp.WinHttpCloseHandle(session)
+        with urllib.request.urlopen(request, timeout=45) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read(800).decode("utf-8", errors="replace")
+        raise OSError(f"Gemini returned HTTP {error.code}: {detail}") from error
+    except urllib.error.URLError as error:
+        raise OSError(f"Could not reach Gemini: {error.reason}") from error
+
+
+def verify_gemini_key(key: str, model: str) -> tuple[bool, str]:
+    request = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
+        headers={"x-goog-api-key": key, "User-Agent": "Astra-OS/0.1"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            metadata = json.loads(response.read().decode("utf-8"))
+        methods = metadata.get("supportedGenerationMethods", [])
+        if "generateContent" not in methods:
+            return False, f"{model} cannot generate content for this key."
+        return True, f"Gemini key verified for {model}."
+    except urllib.error.HTTPError as error:
+        return False, f"Gemini rejected the key or model (HTTP {error.code})."
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return False, "Could not verify Gemini right now. Check your internet connection and try again."
 
 
 def audit_event(kind: str, message: str, **details) -> None:
-    """Keep a privacy-safe activity trail in RAM only (no prompts, images, or keys)."""
     AUDIT_EVENTS.append({
         "timestamp": time.strftime("%H:%M:%S"),
         "kind": kind,
@@ -184,7 +208,6 @@ class BrowserContext(BaseModel):
 
 
 class TabContextRequest(BaseModel):
-    """Batch context sent by the user-approved Chrome extension."""
     tabs: List[Dict[str, Any]]
 
 
@@ -204,10 +227,10 @@ async def health_check():
 
 @app.get("/config")
 async def runtime_config():
-    """Safe runtime state for the dashboard; secret values never leave the backend."""
     personal_key_ready = bool(os.getenv("GEMINI_API_KEY"))
     return {
         "personal_api_configured": personal_key_ready,
+        "personal_api_status": PERSONAL_API_STATUS,
         "api_mode": "personal_gemini" if personal_key_ready else "local_demo",
         "managed_astra_api_enabled": False,
         "disk_writes_by_astra": 0,
@@ -216,15 +239,20 @@ async def runtime_config():
 
 @app.post("/config/personal-api")
 async def configure_personal_api(config: PersonalApiConfig):
-    """Accept a developer's key for this local backend session only."""
+    global PERSONAL_API_STATUS
     key = config.api_key.strip()
     if len(key) < 10:
         raise HTTPException(status_code=400, detail="Enter a valid API key.")
+    model = config.model.strip() if config.model and config.model.strip() else os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    verified, message = verify_gemini_key(key, model)
+    if not verified:
+        PERSONAL_API_STATUS = "verification_failed"
+        raise HTTPException(status_code=400, detail=message)
     os.environ["GEMINI_API_KEY"] = key
-    if config.model and config.model.strip():
-        os.environ["GEMINI_MODEL"] = config.model.strip()
-    audit_event("configuration", "Personal developer API enabled for this local session")
-    return {"status": "configured", "stored": "backend_memory_only"}
+    os.environ["GEMINI_MODEL"] = model
+    PERSONAL_API_STATUS = "verified"
+    audit_event("configuration", "Personal developer API verified for this local session")
+    return {"status": "verified", "message": message, "stored": "backend_memory_only"}
 
 
 @app.get("/audit")
@@ -238,14 +266,12 @@ async def audit_log():
 
 @app.get("/extension/status")
 async def extension_status():
-    """Privacy-safe status only: no tab title, URL, text, or form values are exposed."""
     count = sum(1 for key in BROWSER_CONTEXTS if key.startswith("extension:"))
     return {"linked_tab_count": count, "storage": "volatile_ram_only"}
 
 
 @app.get("/privacy-proof")
 async def privacy_proof():
-    """Expose only auditable local state, never screen/tab content or secret values."""
     linked_tabs = sum(1 for key in BROWSER_CONTEXTS if key.startswith("extension:"))
     return {
         "capture_gate": "Only the app windows explicitly selected in Astra can enter capture_selected_windows.",
@@ -261,7 +287,6 @@ async def privacy_proof():
 
 @app.post("/cancel/{request_id}")
 async def cancel_request(request_id: str):
-    """Cancel an in-flight preview or prevent its result from becoming actionable."""
     CANCELLED_REQUESTS.add(request_id)
     audit_event("cancelled", "User stopped the active Astra request")
     return {"status": "cancelled"}
@@ -269,7 +294,6 @@ async def cancel_request(request_id: str):
 
 @app.get("/windows")
 async def list_open_windows():
-    """Local fallback for the consent picker if the native UI bridge is temporarily busy."""
     windows = []
     seen = set()
     for window in gw.getAllWindows():
@@ -286,7 +310,6 @@ async def list_open_windows():
 
 @app.post("/browser-context")
 async def receive_browser_context(context: BrowserContext):
-    """Receive only a user-approved tab snapshot from the companion extension."""
     BROWSER_CONTEXTS[context.tab_id] = {"title": context.title, "url": context.url, "screenshot_base64": context.screenshot_base64, "created_at": time.monotonic()}
     audit_event("browser_context", "Approved browser tab received in volatile memory", tab_count=len(BROWSER_CONTEXTS))
     return {"status": "stored_in_ram", "tab_id": context.tab_id}
@@ -294,7 +317,6 @@ async def receive_browser_context(context: BrowserContext):
 
 @app.post("/extension/context")
 async def receive_extension_context(req: TabContextRequest):
-    """Store only whitelisted extension tab context in RAM, with another server-side scrub."""
     if not req.tabs:
         raise HTTPException(status_code=400, detail="Choose at least one browser tab first.")
     if len(req.tabs) > 5:
@@ -343,7 +365,6 @@ async def receive_extension_context(req: TabContextRequest):
 
 @app.websocket("/extension/actions")
 async def extension_action_bridge(socket: WebSocket):
-    """Keep a local, temporary channel open to an installed extension background worker."""
     await socket.accept()
     registered_tabs: List[str] = []
     try:
@@ -366,8 +387,23 @@ async def extension_action_bridge(socket: WebSocket):
                 EXTENSION_CLIENTS.pop(tab_id, None)
 
 
+@app.get("/extension/actions")
+async def extension_actions(tab_id: List[str] = Query(default=[])):
+    actions = []
+    for approved_tab_id in tab_id:
+        actions.extend(BROWSER_ACTION_QUEUE.pop(str(approved_tab_id), []))
+    return {"actions": actions}
+
+
+@app.post("/extension/action-result")
+async def extension_action_result(result: Dict[str, Any]):
+    action_id = str(result.get("action_id", ""))
+    if action_id:
+        BROWSER_ACTION_RESULTS[action_id] = int(result.get("field_count", 0))
+    return {"status": "received"}
+
+
 def prepare_browser_form_plan(plan: dict) -> dict:
-    """Attach only an explicit field allow-list to a pending browser plan."""
     if plan.get("action_type") != "fill_browser_form":
         return plan
     contexts = [context for context in BROWSER_CONTEXTS.values() if context.get("tab_id") and context.get("fields")]
@@ -382,8 +418,6 @@ def prepare_browser_form_plan(plan: dict) -> dict:
 async def apply_browser_form(plan: dict) -> str:
     tab_id = str(plan.get("browser_tab_id", ""))
     socket = EXTENSION_CLIENTS.get(tab_id)
-    if not socket:
-        return "Blocked: the approved browser tab is not connected to the Astra extension. Reopen the extension and send that tab again."
     try:
         payload = json.loads(plan.get("payload", "{}")) if isinstance(plan.get("payload"), str) else plan.get("payload", {})
         requested_fields = payload.get("fields", []) if isinstance(payload, dict) else []
@@ -395,7 +429,11 @@ async def apply_browser_form(plan: dict) -> str:
         if not fields:
             return "Blocked: the plan did not contain approved browser form fields."
         action_id = str(uuid.uuid4())
-        await socket.send_json({"type": "fill_form", "action_id": action_id, "fields": fields})
+        action = {"type": "fill", "action_id": action_id, "fields": fields}
+        if socket:
+            await socket.send_json({"type": "fill_form", "action_id": action_id, "fields": fields})
+        else:
+            BROWSER_ACTION_QUEUE.setdefault(tab_id, []).append(action)
         for _ in range(12):
             await asyncio.sleep(0.25)
             applied = BROWSER_ACTION_RESULTS.pop(action_id, None)
@@ -430,10 +468,53 @@ def selected_windows(selected_titles: List[str]):
 
 def capture_selected_windows(windows) -> List[str]:
     frames = []
+    foreground_handle = int(ctypes.windll.user32.GetForegroundWindow())
     with mss.mss() as sct:
         for window in windows:
+            if int(getattr(window, "_hWnd", 0) or 0) != foreground_handle:
+                continue
             image = sct.grab({"top": window.top, "left": window.left, "width": max(window.width, 100), "height": max(window.height, 100)})
             frames.append(base64.b64encode(mss.tools.to_png(image.rgb, image.size)).decode("utf-8"))
+    return frames
+
+
+def activate_window(window) -> bool:
+    hwnd = getattr(window, "_hWnd", None)
+    if hwnd:
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            time.sleep(0.25)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.3)
+    if window.isMinimized:
+        window.restore()
+        time.sleep(0.25)
+    return int(ctypes.windll.user32.GetForegroundWindow()) == int(hwnd or 0)
+
+
+def inspect_browser_source(windows, request_id: Optional[str] = None) -> List[str]:
+    source = next((window for window in windows if "chrome" in window.title.lower() or "edge" in window.title.lower()), None)
+    if not source or not activate_window(source):
+        return []
+    target_x = source.left + source.width // 2
+    target_y = source.top + source.height // 2
+    smooth_move_cursor(target_x, target_y, steps=18, delay=0.015)
+    ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    _press_chord(VK_CONTROL, VK_HOME)
+    time.sleep(0.35)
+    frames = []
+    with mss.mss() as sct:
+        for index in range(3):
+            if request_id and request_id in CANCELLED_REQUESTS:
+                break
+            image = sct.grab({"top": source.top, "left": source.left, "width": max(source.width, 100), "height": max(source.height, 100)})
+            frames.append(base64.b64encode(mss.tools.to_png(image.rgb, image.size)).decode("utf-8"))
+            if index < 2:
+                visible_scroll(ticks=5, direction=-120)
+                time.sleep(0.35)
     return frames
 
 
@@ -444,7 +525,6 @@ def demo_plan(command: str) -> dict:
 
 
 def approved_target_names(screen_titles: List[str]) -> List[str]:
-    """Map verbose window titles to explicit app names Gemini may target."""
     targets = []
     for title in screen_titles:
         lower = title.lower()
@@ -464,7 +544,6 @@ def approved_target_names(screen_titles: List[str]) -> List[str]:
 
 
 def safe_explain_plan(targets: List[str], reason: str) -> dict:
-    """Never turn a malformed model reply into an automation action."""
     return {
         "target_app": targets[0] if targets else "",
         "action_type": "explain",
@@ -508,12 +587,20 @@ def gemini_plan(command: str, screen_titles: List[str], frames: List[str], brows
     body = json.dumps({"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}}).encode()
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     try:
-        response = windows_https_post(
-            "generativelanguage.googleapis.com",
-            f"/v1beta/models/{model}:generateContent",
-            {"Content-Type": "application/json", "x-goog-api-key": key},
-            body,
-        )
+        response = b""
+        for attempt in range(3):
+            try:
+                response = windows_https_post(
+                    "generativelanguage.googleapis.com",
+                    f"/v1beta/models/{model}:generateContent",
+                    {"Content-Type": "application/json", "x-goog-api-key": key},
+                    body,
+                )
+                break
+            except OSError as error:
+                if attempt == 2 or not any(code in str(error) for code in ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504")):
+                    raise
+                time.sleep(2 ** attempt)
         answer = json.loads(response.decode("utf-8"))["candidates"][0]["content"]["parts"][0]["text"]
         plan = json.loads(answer)
     except (OSError, UnicodeDecodeError, KeyError, IndexError, json.JSONDecodeError) as error:
@@ -531,22 +618,27 @@ def gemini_plan(command: str, screen_titles: List[str], frames: List[str], brows
 
 
 def focus_selected_window(window, target_app: str) -> None:
-    if window.isMinimized:
-        window.restore()
-        time.sleep(0.2)
+    activate_window(window)
+
     if target_app == "Visual Studio Code":
-        point = (window.left + int(window.width * 0.55), window.top + int(window.height * 0.30))
+        _press_chord(VK_CONTROL, 0x31)
+        time.sleep(0.2)
+        return
     else:
-        point = (window.left + min(max(window.width // 2, 80), 220), window.top + min(18, max(window.height // 12, 8)))
-    ctypes.windll.user32.SetCursorPos(*point)
-    time.sleep(0.25)
+        target_x = window.left + min(max(window.width // 2, 100), 300)
+        target_y = window.top + min(25, max(window.height // 10, 10))
+
+    smooth_move_cursor(target_x, target_y, steps=20, delay=0.015)
+    time.sleep(0.2)
+
     ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
     ctypes.windll.user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-    time.sleep(0.25)
+    time.sleep(0.3)
+    _press_key(VK_END)
 
 
 def type_visibly(payload: str, request_id: Optional[str] = None) -> bool:
-    """Type into the foreground editor so the user can see cursor movement and edits."""
+    """Type character by character so the user sees live typing on screen."""
     for character in payload:
         if request_id and request_id in CANCELLED_REQUESTS:
             return False
@@ -556,7 +648,7 @@ def type_visibly(payload: str, request_id: Optional[str] = None) -> bool:
             _press_key(VK_TAB)
         else:
             _send_unicode(character)
-        time.sleep(0.004)
+        time.sleep(0.015)
     return True
 
 
@@ -565,8 +657,10 @@ def apply_action(plan: dict, approved_windows, request_id: Optional[str] = None)
     targets = [window for window in approved_windows if target.lower() in window.title.lower()]
     if not targets:
         return f"Blocked: {target} is not an open approved screen."
+
     focus_selected_window(targets[0], target)
     payload = plan.get("payload", "")
+
     if plan.get("action_type") == "fill_rows" and payload:
         try:
             rows = json.loads(payload) if isinstance(payload, str) else payload
@@ -588,6 +682,7 @@ def apply_action(plan: dict, approved_windows, request_id: Optional[str] = None)
     elif plan.get("action_type") == "paste_code" and payload:
         if not type_visibly(str(payload), request_id):
             return "Stopped by user while typing code."
+
     return f"Completed {plan.get('action_type', 'action')} in {target} with visible cursor input."
 
 
@@ -620,7 +715,9 @@ async def execute_command(req: CommandRequest):
             action_id = None
             audit_event("apply" if status == "success" else "blocked", message, selected_screen_count=len(req.connected_screens))
         else:
-            frames = capture_selected_windows(approved_windows)
+            frames = inspect_browser_source(approved_windows, req.request_id)
+            if not frames:
+                frames = capture_selected_windows(approved_windows)
             CONTEXT_PROOF["screen_frames_in_ram"] = len(frames)
             audit_event("capture", "Approved screen context captured in volatile RAM", selected_screen_count=len(req.connected_screens), disk_written_bytes=0)
             browser_is_approved = any("chrome" in title.lower() or "edge" in title.lower() for title in req.connected_screens)

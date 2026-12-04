@@ -31,7 +31,7 @@
     <div class="intro"><div><h1>Privacy, data flow & activity</h1><p>See exactly what Astra is allowed to use. This dashboard never shows prompts, screenshots, API keys, or copied content.</p></div><div class="badge" id="runtime-badge">Checking local runtime…</div></div>
     <section><h2>Data boundary</h2><p class="sub">Astra captures only connected screens. Temporary visual context is held in RAM for the request and then cleared.</p><div class="metrics"><div class="metric"><strong id="disk">0 B</strong><span>Tracked Astra payload writes</span></div><div class="metric"><strong id="events-count">0</strong><span>Recent in-memory events</span></div><div class="metric"><strong id="api-mode">—</strong><span>Current AI mode</span></div></div><div class="flow" style="margin-top:16px"><div><span>Selected app screens</span><small class="ok">Explicit consent only</small></div><div><span>PII local scrubber</span><small class="ok">Before external processing</small></div><div><span>Screen / browser context</span><small class="ok">Cleared after each request</small></div><div><span>External AI provider</span><small class="warn">Provider policy applies</small></div></div></section>
     <section><h2>Security proof: current access</h2><p class="sub">This is live local evidence from Astra. It does not display private screen or tab content.</p><div class="proof"><div class="proof-row"><b>Allowed app screens</b><span id="allowed-screens">Checking…</span></div><div class="proof-row"><b>Whitelisted browser tabs</b><span id="proof-tabs">Checking…</span></div><div class="proof-row"><b>Screen frames in Astra RAM</b><span id="proof-frames">Checking…</span></div><div class="proof-row"><b>Last temporary-context flush</b><span id="proof-flush">Waiting for a task</span></div><div class="proof-row"><b>Every other app/window</b><span>Blind — not allowed by capture gate</span></div><div class="proof-row"><b>External provider retention</b><span class="warn">Not verified by Astra</span></div></div></section>
-    <section><h2>API options</h2><p class="sub">Keys stay in the local backend configuration and are never displayed in Astra.</p><div class="api"><div class="api-row"><b id="personal-title">Personal developer API</b><p id="personal-copy">Checking local configuration…</p><div class="key-entry"><input id="personal-key" type="password" autocomplete="off" placeholder="Paste personal Gemini key for this session"><button type="button" onclick="savePersonalKey()">Use key</button></div></div><div class="api-row"><b>Managed Astra API</b><p>Reserved for a later release. It is disabled now, so there is no Astra-managed API charge.</p></div><div class="api-row"><b>Permanent local setup</b><p>Add <code>GEMINI_API_KEY</code> to <code>%LOCALAPPDATA%\\Astra OS\\backend\\.env</code>, then reopen Astra.</p></div></div></section>
+    <section><h2>API options</h2><p class="sub">Keys stay in the local backend configuration and are never displayed in Astra.</p><div class="api"><div class="api-row"><b id="personal-title">Personal developer API · not configured</b><p id="personal-copy">Paste a Gemini key to verify it before Astra uses it for this local session.</p><div class="key-entry"><input id="personal-key" type="password" autocomplete="off" placeholder="Paste personal Gemini key for this session"><button id="personal-key-button" type="button" onclick="savePersonalKey()">Verify &amp; use</button></div></div></div></section>
     <section><h2>Real-time privacy activity</h2><p class="sub">Activity labels only — no private source content is logged here.</p><div class="timeline" id="timeline"><div class="event"><b>Waiting for local backend activity</b><span>Run a task from the pet panel to see the flow here.</span></div></div></section>
     <section><h2>What Astra does not retain</h2><p class="sub">This is the current local MVP behavior, not a claim about an external AI provider's retention policy.</p><div class="flow"><div><span>Screen captures</span><small class="ok">No Astra disk save</small></div><div><span>Action plans</span><small class="ok">RAM only; cleared after task</small></div><div><span>Browser tab context</span><small class="ok">RAM only; cleared after request</small></div><div><span>API secret</span><small class="ok">Backend-only; never rendered</small></div></div></section>
   </main>
@@ -41,13 +41,16 @@
     const safe = (text) => String(text).replaceAll('&','&amp;').replaceAll('<','&lt;');
     async function closeWorkspace() { try { await invoke('close_full_workspace'); } catch (_) { window.close(); } }
     async function savePersonalKey() {
-      const input = document.getElementById('personal-key'); const key = input.value;
+      const input = document.getElementById('personal-key'); const button = document.getElementById('personal-key-button'); const key = input.value;
       if (!key) return;
+      const copy = document.getElementById('personal-copy'); button.disabled = true; button.textContent = 'Verifying…'; copy.style.color = 'var(--muted)'; copy.textContent = 'Checking the Gemini key and selected model…';
       try {
         const response = await fetch('http://127.0.0.1:8765/config/personal-api', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({api_key:key}) });
-        if (!response.ok) throw new Error('Could not configure key');
-        input.value = ''; await refresh();
-      } catch (_) { document.getElementById('personal-copy').textContent = 'Could not reach the local backend. Start backend/server.py, then try again.'; }
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Gemini key verification failed.');
+        input.value = ''; document.getElementById('personal-title').textContent = 'Personal developer API · verified'; copy.style.color = 'var(--mint)'; copy.textContent = result.message || 'Gemini key verified and ready.'; await refresh();
+      } catch (error) { document.getElementById('personal-title').textContent = 'Personal developer API · verification failed'; copy.style.color = 'var(--red)'; copy.textContent = error.message || 'Could not verify the Gemini key.'; }
+      finally { button.disabled = false; button.textContent = 'Verify & use'; }
     }
     async function refresh() {
       try {
@@ -62,8 +65,11 @@
         document.getElementById('api-mode').textContent = config.api_mode === 'personal_gemini' ? 'Personal' : 'Local demo';
         document.getElementById('events-count').textContent = audit.events.length;
         document.getElementById('runtime-badge').textContent = config.personal_api_configured ? 'Personal API ready · local backend' : 'Local demo mode · no API key';
-        document.getElementById('personal-title').textContent = config.personal_api_configured ? 'Personal developer API · ready' : 'Personal developer API · not configured';
-        document.getElementById('personal-copy').textContent = config.personal_api_configured ? 'A local personal key is configured. The key value is never exposed to this dashboard.' : 'No personal key detected. Astra will use safe local demo responses until one is configured.';
+        const apiStatus = config.personal_api_status || (config.personal_api_configured ? 'configured' : 'not_configured');
+        document.getElementById('personal-title').textContent = apiStatus === 'verified' ? 'Personal developer API · verified' : apiStatus === 'verification_failed' ? 'Personal developer API · verification failed' : config.personal_api_configured ? 'Personal developer API · configured' : 'Personal developer API · not configured';
+        const apiCopy = document.getElementById('personal-copy');
+        apiCopy.style.color = apiStatus === 'verified' ? 'var(--mint)' : apiStatus === 'verification_failed' ? 'var(--red)' : 'var(--muted)';
+        apiCopy.textContent = apiStatus === 'verified' ? 'Gemini verified this key and model for the current local session.' : apiStatus === 'verification_failed' ? 'The most recent key verification failed. Paste a key and try again.' : config.personal_api_configured ? 'A local key is configured. Verify it here to confirm Gemini can use it.' : 'Paste a Gemini key to verify it before Astra uses it for this local session.';
         document.getElementById('allowed-screens').textContent = allowedScreens.length ? `${allowedScreens.length}: ${allowedScreens.join(' · ')}` : 'None — Astra is blind';
         document.getElementById('proof-tabs').textContent = proof.linked_browser_tabs ? `${proof.linked_browser_tabs} explicitly linked` : 'None';
         document.getElementById('proof-frames').textContent = proof.screen_frames_in_ram ? `${proof.screen_frames_in_ram} active` : '0 — flushed / idle';

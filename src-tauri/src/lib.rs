@@ -2,7 +2,10 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::PathBuf,
     process::{Child, Command},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 
@@ -25,6 +28,7 @@ static PREVIOUS_APP_RECT: Mutex<Option<(isize, RECT, bool)>> = Mutex::new(None);
 static LAST_WORKSPACE_WINDOW: Mutex<Option<isize>> = Mutex::new(None);
 static CONNECTED_WORKSPACES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static BUNDLED_BACKEND_PROCESS: Mutex<Option<Child>> = Mutex::new(None);
+static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 
 fn local_backend_is_running() -> bool {
     let address: SocketAddr = "127.0.0.1:8765".parse().expect("valid loopback address");
@@ -159,6 +163,9 @@ pub fn run() {
                             if let Ok(mut remembered) = LAST_WORKSPACE_WINDOW.lock() {
                                 *remembered = Some(foreground as isize);
                             }
+                            if PANEL_OPEN.load(Ordering::Relaxed) {
+                                let _ = dock_assistant_window(&watcher_handle);
+                            }
                         }
                     }
                 }
@@ -204,6 +211,34 @@ fn dock_assistant_window(app: &AppHandle) -> Result<(), String> {
     }
 
     if !target.is_null() && target != own_hwnd {
+        if let Some((previous_hwnd, previous_rect, was_maximized)) = PREVIOUS_APP_RECT
+            .lock()
+            .map_err(|_| "Workspace lock failed")?
+            .take()
+        {
+            if previous_hwnd != target as isize {
+                unsafe {
+                    ShowWindow(previous_hwnd as _, SW_RESTORE);
+                    SetWindowPos(
+                        previous_hwnd as _,
+                        std::ptr::null_mut(),
+                        previous_rect.left,
+                        previous_rect.top,
+                        previous_rect.right - previous_rect.left,
+                        previous_rect.bottom - previous_rect.top,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                    if was_maximized {
+                        ShowWindow(previous_hwnd as _, SW_MAXIMIZE);
+                    }
+                }
+            } else {
+                *PREVIOUS_APP_RECT
+                    .lock()
+                    .map_err(|_| "Workspace lock failed")? =
+                    Some((previous_hwnd, previous_rect, was_maximized));
+            }
+        }
         let mut rect = RECT::default();
         unsafe { GetWindowRect(target, &mut rect) };
         if rect.right > rect.left && rect.bottom > rect.top {
@@ -271,6 +306,7 @@ fn dock_assistant_window(app: &AppHandle) -> Result<(), String> {
         )
         .map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
+    PANEL_OPEN.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -281,6 +317,7 @@ fn dock_assistant(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn restore_workspace(app: AppHandle) -> Result<(), String> {
+    PANEL_OPEN.store(false, Ordering::Relaxed);
     if let Some((hwnd, rect, was_maximized)) = PREVIOUS_APP_RECT
         .lock()
         .map_err(|_| "Workspace lock failed")?
